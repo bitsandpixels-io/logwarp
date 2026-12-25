@@ -48,6 +48,36 @@ class LogSignalProcessor:
         return 0.66 * ptp, 0.33 * ptp
 
 
+LogFileIndexTypes = int | slice | tuple[int, int] | str
+
+
+class LogFileIndex:
+    index: LogFileIndexTypes
+
+    def __init__(self, index: LogFileIndexTypes):
+        if isinstance(index, tuple):
+            assert len(index) == 2, ValueError("Argument must be a two-value tuple")
+
+        elif np.isinstance(index, slice):
+            if index.step is not None:
+                raise ValueError("Slice must be contiguous")
+            if index.stop is None or index.start is None:
+                raise ValueError("Slice must have both boundaries")
+
+        elif isinstance(index, str):
+            try:
+                pattern = re.compile(index)
+            except re.PatternError as e:
+                raise ValueError(f"Incorrect regular expression pattern: {e}") from e
+            if pattern.groups != 1:
+                raise PatternGroupError("The pattern must define exactly one group.")
+
+        else:
+            raise TypeError(f"Invalid index type: {type(index)}")
+
+        self.index = index
+
+
 class LogLine(UserString):
     """Representation of a single log line.
 
@@ -300,7 +330,6 @@ class LogFile:
         # Compute similarity scores between the reference and the rest of the
         # file.
         chunk_step = step if step > 0 else chunk_len
-
         # Assume it's "quick" mode whenever the step is greater than 1.
         quick = chunk_step != 1
         similarities = [
@@ -406,47 +435,6 @@ class LogFile:
         # return [self[i - context_size : i + context_size + 1] for i in peaks]
         return peaks
 
-    @staticmethod
-    def split_by(func):
-        def wrapper(self, data, by, /, **kwargs):
-            buckets = LogFileSplit()
-            for line in data:
-                bucket: str = func(self, line, by, **kwargs)
-                if bucket not in buckets:
-                    buckets[bucket] = []
-                buckets[bucket].append(line)
-            return buckets
-
-        return wrapper
-
-    @split_by
-    def split_by_token(self, line, by: int, /, delimiter=" ") -> str:
-        # Some lines might be shorter and not have the listed index
-        try:
-            bucket = line.split(delimiter)[by]
-        except IndexError:
-            bucket = LogFileSplit.OUTLIERS
-        return bucket
-
-    @split_by
-    def split_by_pattern(self, line, by: re.Pattern) -> str:
-        # default bucket for the unmatched strings
-        m: re.Match = by.match(str(line))
-        if m is None:
-            bucket = LogFileSplit.OUTLIERS
-        else:
-            bucket = m.group(1)
-        return bucket
-
-    @split_by
-    def split_by_index(self, line, by: tuple[int, int]) -> str:
-        start, stop = by
-        bucket = line[start:stop]
-        if bucket == "":
-            # Indexing with a slice won't raise exceptions, just return an empty string.
-            bucket = LogFileSplit.OUTLIERS
-        return bucket
-
     @overload
     def unravel(self, by: int) -> LogFileSplit: ...
     @overload
@@ -494,11 +482,37 @@ class LogFile:
         TypeError
             Type of the `by` parameter cannot be used to split the log file.
         """
+
+        def by_token(line, by: int):
+            # Some lines might be shorter and not have the listed index
+            try:
+                bucket = line.split(" ")[by]
+            except IndexError:
+                bucket = LogFileSplit.OUTLIERS
+            return bucket
+
+        def by_pattern(line, by: re.Pattern):
+            # default bucket for the unmatched strings
+            m: re.Match = by.match(str(line))
+            if m is None:
+                bucket = LogFileSplit.OUTLIERS
+            else:
+                bucket = m.group(1)
+            return bucket
+
+        def by_index(line, by: tuple[int, int]):
+            start, stop = by
+            bucket = line[start:stop]
+            if bucket == "":
+                # Indexing with a slice won't raise exceptions, just return an empty string.
+                bucket = LogFileSplit.OUTLIERS
+            return bucket
+
         by = kwargs.get("by", args[0] if args else None)
 
         if isinstance(by, tuple):
             assert len(by) == 2, ValueError("Argument must be a two-value tuple")
-            buckets = self.split_by_index(self._content, by)
+            split_fn = by_index
 
         elif isinstance(by, str):
             try:
@@ -507,12 +521,20 @@ class LogFile:
                 raise ValueError(f"Incorrect regular expression pattern: {e}") from e
             if pattern.groups != 1:
                 raise PatternGroupError("The pattern must define exactly one group.")
-            buckets = self.split_by_pattern(self._content, pattern)
+            by = pattern
+            split_fn = by_pattern
 
         elif isinstance(by, int):
-            buckets = self.split_by_token(self._content, by)
+            split_fn = by_token
         else:
             raise TypeError(f"Can't split by {type(by)} with value {by}")
+
+        buckets = LogFileSplit()
+        for line in self._content:
+            bucket: str = split_fn(line, by)
+            if bucket not in buckets:
+                buckets[bucket] = []
+            buckets[bucket].append(line)
 
         for bucket, lines in buckets.items():
             # TODO: This probably is expensive in terms of extra memcpy operations
@@ -520,4 +542,60 @@ class LogFile:
             buckets[bucket] = LogFile(lines)
         return buckets
 
+    # alias
+    split = unravel
+
     def merge(self): ...
+
+
+def merge(
+    left: LogFile,
+    right: LogFile,
+    *,
+    by: LogFileIndex,
+    left_as_timestamp: bool,
+    right_as_timestamp: bool,
+):
+    """Merge two LogFile objects on a defined index.
+
+    Index used to merge the log files must be a monotonically increasing value,
+    for example timestamp, sequence number, etc. Both indices must be of the
+    same type, or the merge will fail.
+
+    For example, in the files defined below, messages are tagged with timestamps.
+    Log A is more structured, with one message per line and timestamps in a fixed
+    location. Log B also has the messages timestamped, but is not structured like
+    the log A; log messages span multiple lines.
+
+    ```text
+    Log file A                  Log file B
+    ---------------------       ---------------------
+    t1: log A message text      t3 log B message text
+    t2: log A message text      which happens to be
+    t4: log A message text      multiline.
+                                t5 and it has another
+                                multiline message
+    ```
+
+    Merged log file would look as follows:
+
+    ```text
+    t1: log A message text
+    t2: log A message text
+    t3 log B message text
+    which happens to be
+    multiline.
+    t4: log A message text
+    t5 and it has another
+    multiline message
+    ```
+
+    Each log message, even multiline, is wrapped in a single `LogLine` object,
+    so the resulting log file still follows the "list of LogLines" structure.
+
+    Same as in the LogFile.split() API, the index to merge by can be defined as
+    either:
+    - a slice (or a two-tuple), indicating fragment of a log line with the index
+    - an integer, indicating index of the token with the index
+    - string with regular expression and exactly one capture group
+    """
