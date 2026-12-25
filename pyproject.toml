@@ -4,7 +4,7 @@ name = "logwarp"
 # To release a new version: git tag v1.2.3 && git push --tags
 dynamic = ["version"]
 description = "Logwarp, log processor and analyzer."
-requires-python = ">= 3.12"
+requires-python = ">= 3.13"
 authors = [{ name = "Lukasz Tuz", email = "lukasz@bitsandpixels.io" }]
 dependencies = ["numpy", "scipy"]
 readme = "README.md"
@@ -14,7 +14,6 @@ classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Utilities",
-    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
 ]
 

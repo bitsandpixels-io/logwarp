@@ -49,6 +49,13 @@ SAMPLE_LINES = [
     "2023-01-01 14:32:12 WARNING: This is weird",
     "2023-01-01 15:00:00 INFO: Heartbeat",
     "2023-01-01 16:00:00 INFO: Heartbeat",
+    "2023-01-01 17:00:00 INFO: Heartbeat",
+    "2023-01-01 17:15:00 ERROR: Connection timed out",
+    "2023-01-01 18:00:00 INFO: Heartbeat",
+    "2023-01-01 19:00:00 INFO: Heartbeat",
+    "2023-01-01 19:30:00 WARNING: High memory usage",
+    "2023-01-01 20:00:00 INFO: Heartbeat",
+    "2023-01-01 21:00:00 INFO: Shutting down",
 ]
 
 
@@ -549,6 +556,7 @@ class TestCmdFindSimilar:
         stdout=True,
         yaml=False,
         json=False,
+        line_numbers=False,
     ):
         return argparse.Namespace(
             index=index,
@@ -559,6 +567,7 @@ class TestCmdFindSimilar:
             stdout=stdout,
             yaml=yaml,
             json=json,
+            line_numbers=line_numbers,
         )
 
     def test_no_input_exits(self, capsys):
@@ -624,6 +633,7 @@ class TestCmdFindDistinctive:
         stdout=True,
         yaml=False,
         json=False,
+        line_numbers=False,
     ):
         return argparse.Namespace(
             input=input_file,
@@ -635,6 +645,7 @@ class TestCmdFindDistinctive:
             stdout=stdout,
             yaml=yaml,
             json=json,
+            line_numbers=line_numbers,
         )
 
     def test_no_input_exits(self, capsys):
